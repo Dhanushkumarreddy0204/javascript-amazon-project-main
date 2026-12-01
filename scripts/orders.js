@@ -1,63 +1,32 @@
-import { listOrders } from '../data/orders.js';
-import { addToCart } from '../data/cart.js';
-import { getProduct, loadProducts } from '../data/products.js';
-import { formatDate } from '../data/deliveryOptions.js';
-import { formatCurrency } from './utils/money.js';
-import { updateCartBadge, showMessage, showCartError, showCatalogError } from './shared.js';
+import { page,view,user,action,esc,money,date,badge,notice,productURL,signInPrompt } from './shared.js';
+import { api } from './api.js';
+import { legacyOrders } from '../data/orders.js';
+import { changeLine } from '../data/cart.js';
 
-updateCartBadge();
-const orders = listOrders();
-const grid = document.querySelector('.orders-grid');
-
-if (!orders.length) {
-  grid.innerHTML = '<p>You have no orders yet. <a class="link-primary" href="amazon.html">Browse products</a></p>';
-} else {
-  for (const order of orders) {
-    const view = document.querySelector('#order').content.cloneNode(true);
-    const placed = view.querySelector('time');
-    placed.dateTime = order.placedAt;
-    placed.textContent = new Date(order.placedAt).toLocaleDateString('en-US', {
-      year: 'numeric', month: 'long', day: 'numeric'
-    });
-    view.querySelector('.order-total span').textContent = '$' + formatCurrency(order.totalCents);
-    view.querySelector('.order-header-right-section span').textContent = order.id;
-    const details = view.querySelector('.order-details-grid');
-    for (const item of order.items) {
-      const row = document.querySelector('#order-item').content.cloneNode(true);
-      row.querySelector('.product-name').textContent = item.name;
-      row.querySelector('.product-image-container img').src = item.image;
-      const delivered = Date.now() >= Date.parse(item.arrivesAt);
-      row.querySelector('.product-delivery-date').textContent =
-        (delivered ? 'Delivered on ' : 'Arriving on ') + formatDate(item.arrivesAt);
-      row.querySelector('.product-quantity').textContent = 'Quantity: ' + item.quantity;
-      const params = new URLSearchParams({ orderId: order.id, productId: item.productId });
-      row.querySelector('.track-package-button').href = 'tracking.html?' + params;
-      const buy = row.querySelector('.buy-again-button');
-      buy.disabled = true;
-      buy.dataset.productId = item.productId;
-      details.append(row);
-    }
-    grid.append(view);
+page(async function render(){
+  const orders=user?await api('/orders'):[];
+  const legacy=legacyOrders();
+  view.innerHTML='<h1>Your orders</h1>'+(user?'':signInPrompt('Sign in to see your account orders.'));
+  if(user && !orders.length) view.innerHTML+='<p>No account orders yet. <a href="amazon.html">Browse products</a></p>';
+  for(const order of orders){
+    const block=document.createElement('section');block.className='panel';
+    block.innerHTML=`<div class="orderhead"><div><strong>${esc(order.status)}</strong><p>${date(order.placedAt)} · ${esc(order.id)}</p></div><strong>${money(order.total)}</strong></div>
+    <p class="address">Deliver to: ${esc(order.address)}</p>
+    ${order.items.map((i,n)=>`<div class="orderitem"><img src="${esc(i.image)}" alt=""><div><a href="${productURL(i.productId)}">${esc(i.name)}</a>
+      <p>${esc(i.label)} · Qty ${i.quantity} · ${money(i.priceCents)} each</p>
+      <a href="tracking.html?${new URLSearchParams({orderId:order.id,productId:i.productId,sku:i.sku})}">Track package</a>
+      <button class="text-button" data-buy="${n}">Buy again</button></div></div>`).join('')}
+    ${['Confirmed','Packed'].includes(order.status)?'<button class="secondary cancel">Cancel order</button>':''}
+    ${order.status==='Delivered'?'<details><summary>Request a return</summary><form class="stack"><label>Reason<textarea name="reason" maxlength="400" required></textarea></label><button>Submit return request</button></form></details>':''}`;
+    for(const b of block.querySelectorAll('[data-buy]'))action(b,'click',async()=>{const item=order.items[Number(b.dataset.buy)];await changeLine(user,item,1,'1',true);await badge();notice('Added one '+item.name+' to your cart.');});
+    action(block.querySelector('.cancel'),'click',async()=>{if(!confirm('Cancel this order and return its items to stock?'))return;await api('/orders/'+order.id+'/status',{status:'Cancelled'});await render();});
+    action(block.querySelector('form'),'submit',async e=>{await api('/orders/'+order.id+'/status',{status:'Return requested',reason:e.target.elements.reason.value});await render();});
+    view.append(block);
   }
-
-  // Keep saved receipts and tracking available even when the live catalog fails.
-  loadProducts().then(() => {
-    for (const button of grid.querySelectorAll('.buy-again-button')) {
-      const product = getProduct(button.dataset.productId);
-      if (!product) {
-        button.textContent = 'Unavailable';
-        continue;
-      }
-      button.disabled = false;
-      button.onclick = () => {
-        try {
-          addToCart(product.id);
-          updateCartBadge();
-          showMessage(`Added one ${product.name} to your cart.`);
-        } catch (error) {
-          showCartError(error);
-        }
-      };
-    }
-  }).catch(showCatalogError);
-}
+  if(legacy.length){
+    const archive=document.createElement('details');archive.className='panel';
+    archive.innerHTML='<summary>Previous demo receipts on this device</summary>'+legacy.map(o=>`<section><h3>${date(o.placedAt)} · ${money(o.totalCents)}</h3>
+      ${o.items.map(i=>`<p>${esc(i.name)} · Qty ${esc(i.quantity)} · <a href="tracking.html?${new URLSearchParams({orderId:o.id,productId:i.productId,legacy:'1'})}">Tracking</a></p>`).join('')}</section>`).join('');
+    view.append(archive);
+  }
+});

@@ -1,91 +1,46 @@
+import { api } from '../scripts/api.js';
 import { getDeliveryOption } from './deliveryOptions.js';
 
-export const orderPrefix = 'amazon-demo.order.';
-export const maxQuantity = 999;
-
-function newCartId() {
-  return Array.from(crypto.getRandomValues(new Uint32Array(4)), n =>
-    n.toString(16).padStart(8, '0')).join('');
+function revision() { return Array.from(crypto.getRandomValues(new Uint32Array(4))).join('-'); }
+export function guestCart() {
+  let data;
+  try { data=JSON.parse(sessionStorage.getItem('cart')); } catch { data=null; }
+  const rows=Array.isArray(data) ? data : data?.items;
+  if(!Array.isArray(rows)) return {id:revision(),items:[]};
+  const cart={id:data.id || revision(),items:rows.filter(i=>i && typeof (i.sku || i.productId)==='string' && Number.isInteger(i.quantity) && i.quantity>0)
+    .map(i=>({sku:i.sku || i.productId,quantity:Math.min(999,i.quantity),delivery:getDeliveryOption(i.delivery || i.deliveryOptionsId).id}))};
+  if(!data.id) sessionStorage.setItem('cart',JSON.stringify(cart));
+  return cart;
 }
 
-function readCart() {
-  const empty = { id: newCartId(), items: [] };
-  const raw = sessionStorage.getItem('cart');
-  if (!raw) return empty;
+export async function mergeGuest() {
+  const guest=guestCart();
+  if(!guest.items.length) return false;
+  const response=await api('/cart/merge',guest);
+  sessionStorage.removeItem('cart');
+  return response.adjusted;
+}
 
-  let saved;
-  try {
-    saved = JSON.parse(raw);
-  } catch {
-    return empty;
+export async function changeLine(user,variant,quantity,delivery='1',add=false) {
+  if(!Number.isInteger(quantity) || quantity<0 || quantity>999) throw new Error('Enter a whole quantity between 0 and 999.');
+  if(user) return api('/cart',{sku:variant.sku,quantity,delivery,mode:add?'add':'set'});
+  const guest=guestCart(), existing=guest.items.find(i=>i.sku===variant.sku);
+  const next=quantity+(add ? existing?.quantity || 0 : 0);
+  if(next>Math.min(variant.stock,999)) throw new Error('This quantity exceeds available stock.');
+  guest.items=guest.items.filter(i=>i.sku!==variant.sku);
+  if(next) guest.items.push({sku:variant.sku,quantity:next,delivery:add && existing ? existing.delivery : delivery});
+  sessionStorage.setItem('cart',JSON.stringify({id:revision(),items:guest.items}));
+}
+
+export function guestQuote(products) {
+  const items=[];
+  const guestRows=new Map(guestCart().items.map(i=>[i.sku,i]));
+  for(const p of products) for(const v of p.variants) {
+    const row=guestRows.get(v.sku);
+    if(row) items.push({...row,name:p.name,image:v.image,stock:v.stock,label:v.label,productId:p.id,priceCents:p.priceCents});
   }
-  // Earlier versions stored the item array directly.
-  const rows = Array.isArray(saved) ? saved : saved?.items;
-  if (!Array.isArray(rows)) return empty;
-  const id = typeof saved.id === 'string' ? saved.id : empty.id;
-  // A saved order consumes this revision even if navigation interrupted cleanup.
-  if (localStorage.getItem(orderPrefix + id)) return empty;
-  const items = rows.filter(row => typeof row?.productId === 'string'
-    && Number.isInteger(row.quantity) && row.quantity > 0).map(row => ({
-      productId: row.productId,
-      quantity: Math.min(row.quantity, maxQuantity),
-      deliveryOptionsId: getDeliveryOption(row.deliveryOptionsId).id
-    }));
-  return { id, items };
-}
-
-let state = readCart();
-export let cart = state.items;
-
-function save(items) {
-  const next = { id: newCartId(), items };
-  sessionStorage.setItem('cart', JSON.stringify(next));
-  state = next;
-  cart = items;
-}
-
-export function getCartId() {
-  return state.id;
-}
-
-export function clearCart() {
-  save([]);
-}
-
-export function calculateCartQuantity() {
-  return cart.reduce((count, item) => count + item.quantity, 0);
-}
-
-export function addToCart(productId, quantity = 1) {
-  const item = cart.find(row => row.productId === productId);
-  const total = (item?.quantity ?? 0) + quantity;
-  if (!Number.isInteger(quantity) || quantity < 1 || total > maxQuantity) {
-    throw new Error('You can add up to 999 of each product.');
-  }
-  if (item) {
-    updateQuantity(productId, total);
-  } else {
-    save([...cart, { productId, quantity, deliveryOptionsId: '1' }]);
-  }
-}
-
-export function updateQuantity(productId, quantity) {
-  if (!Number.isInteger(quantity) || quantity < 0 || quantity > maxQuantity) {
-    throw new Error('Enter a whole number from 0 to 999.');
-  }
-  if (quantity === 0) {
-    save(cart.filter(row => row.productId !== productId));
-  } else {
-    save(cart.map(row => row.productId === productId ? { ...row, quantity } : row));
-  }
-}
-
-export function updateDeliveryOption(productId, optionId) {
-  save(cart.map(row => row.productId === productId
-    ? { ...row, deliveryOptionsId: getDeliveryOption(optionId).id } : row));
-}
-
-export function removeUnavailableProducts(getProduct) {
-  const available = cart.filter(row => getProduct(row.productId));
-  if (available.length !== cart.length) save(available);
+  const subtotal=items.reduce((n,i)=>n+i.quantity*i.priceCents,0);
+  const shipping=items.reduce((n,i)=>n+getDeliveryOption(i.delivery).priceCents,0);
+  const tax=Math.round((subtotal+shipping)/10);
+  return {items,subtotal,shipping,tax,total:subtotal+shipping+tax};
 }
