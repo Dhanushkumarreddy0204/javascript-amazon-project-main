@@ -4,6 +4,11 @@
   "type": "module",
   "version": "1.0.0",
   "engines": { "node": ">=22.13.0" },
-  "scripts": { "start": "node backend/server.js", "admin": "node backend/admin.js", "test": "node --test backend/store.test.js" },
+  "scripts": {
+    "dev": "node --watch backend/server.js",
+    "start": "node backend/server.js",
+    "admin": "node backend/admin.js",
+    "test": "node --test backend/store.test.js"
+  },
   "dependencies": { "express": "4.22.3", "pg": "8.20.0" }
 }
