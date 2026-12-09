@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'no
 import { promisify } from 'node:util';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 import { openStore, lockUser, touchCart } from './db.js';
 import { catalog, cartView, addLine, issue, integer, string } from './catalog.js';
 import { deliveryOptions, deliveryDate } from '../data/deliveryOptions.js';
@@ -14,7 +15,10 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const cookieName = 'store_session';
 const lifetime = 7 * 86400000;
 
-export function createApp(db) {
+const storefront = resolve(root, 'dist/index.html');
+const pages = ['amazon', 'product', 'checkout', 'orders', 'tracking', 'account', 'admin', 'wishlist'];
+
+export function createApp(db, { middleware, render, apiOnly = false, secureCookies = process.env.NODE_ENV === 'production' } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.use('/api', (req,res,next) => {
@@ -36,11 +40,12 @@ export function createApp(db) {
         if (access==='admin' && user.role!=='admin') issue('Administrator access required.',403);
         return fn({q,user,req,body:req.body || {},token});
       });
+      const cookieOptions = { httpOnly: true, sameSite: 'lax', secure: secureCookies, path: '/' };
       if (result?.sessionToken) {
-        res.cookie(cookieName,result.sessionToken,{httpOnly:true,sameSite:'lax',secure:process.env.NODE_ENV==='production',maxAge:lifetime,path:'/'});
+        res.cookie(cookieName, result.sessionToken, { ...cookieOptions, maxAge: lifetime });
         delete result.sessionToken;
       }
-      if (path==='/logout') res.clearCookie(cookieName,{path:'/'});
+      if (path==='/logout') res.clearCookie(cookieName, cookieOptions);
       res.json(result ?? {ok:true});
     } catch (err) { next(err); }
   });
@@ -175,10 +180,12 @@ export function createApp(db) {
   });
   registerAdminRoutes(route);
   app.use('/api',(req,res)=>res.status(404).json({error:'Unknown request.'}));
-  for(const dir of ['images','styles','scripts','data']) app.use('/'+dir,express.static(resolve(root,dir),{index:false}));
-  app.get('/',(req,res)=>res.redirect('/amazon.html'));
-  for (const page of ['amazon','product','checkout','orders','tracking','account','admin','wishlist']) {
-    app.get('/'+page+'.html',(req,res)=>res.sendFile(resolve(root,page+'.html')));
+  if (!apiOnly) {
+    app.use('/images', express.static(resolve(root, 'images'), { index: false }));
+    if (middleware) app.use(middleware);
+    else app.use(express.static(resolve(root, 'dist'), { index: false }));
+    app.get('/',(req,res)=>res.redirect('/amazon.html'));
+    app.get(pages.map(page => '/' + page + '.html'), render || ((req, res) => res.sendFile(storefront)));
   }
   app.use((err,req,res,next)=>{
     if (!err.status || err.status>=500) console.error(err.message);
@@ -188,6 +195,10 @@ export function createApp(db) {
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(resolve(process.argv[1])).href) {
+  if (!existsSync(storefront)) {
+    console.error('Build the React storefront with npm run build before running npm start.');
+    process.exit(1);
+  }
   const db=await openStore();
   const port=Number(process.env.PORT || 3000);
   createApp(db).listen(port,()=>console.log('Store running on http://localhost:'+port));

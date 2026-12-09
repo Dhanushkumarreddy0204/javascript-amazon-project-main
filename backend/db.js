@@ -1,6 +1,7 @@
-import { mkdirSync, readFileSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import catalog from './products.json' with { type: 'json' };
 
 const schema = [
   'CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL, revision TEXT NOT NULL)',
@@ -25,11 +26,19 @@ function classify(p) {
   return /basketball|sports/.test(words) ? 'Sports' : 'Home';
 }
 
-export async function openStore({ url = process.env.DATABASE_URL, file = process.env.STORE_FILE || '.store/shop.sqlite' } = {}) {
+export async function openStore({ url = process.env.DATABASE_URL, file = process.env.STORE_FILE || '.store/shop.sqlite', maxConnections } = {}) {
   let transaction, close;
   if (url) {
     const { Pool } = await import('pg');
-    const pool = new Pool({ connectionString: url });
+    const pool = new Pool({
+      connectionString: url,
+      max: maxConnections,
+      connectionTimeoutMillis: 10_000,
+      allowExitOnIdle: true
+    });
+    pool.on('error', error => {
+      console.error('Idle PostgreSQL connection closed:', error.code || error.name);
+    });
     close = () => pool.end();
     transaction = async work => {
       const client = await pool.connect();
@@ -71,7 +80,6 @@ export async function openStore({ url = process.env.DATABASE_URL, file = process
   await transaction(async q => {
     if (url) await q('SELECT pg_advisory_xact_lock(793421)');
     for (const statement of schema) await q(statement);
-    const catalog = JSON.parse(readFileSync(new URL('./products.json', import.meta.url)));
     for (const p of catalog) {
       const category = classify(p);
       const [existing] = await q('SELECT description,metadata FROM products WHERE id=$1',[p.id]);
@@ -95,6 +103,9 @@ export async function openStore({ url = process.env.DATABASE_URL, file = process
         }
       }
     }
+  }).catch(async error => {
+    await close();
+    throw error;
   });
   return { transaction, close };
 }
