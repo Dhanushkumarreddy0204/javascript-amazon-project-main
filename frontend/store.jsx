@@ -11,16 +11,17 @@ export function StoreProvider({ children }) {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
+  const lock = useRef(null);
 
   const exclusive = useCallback(async work => {
     if (lock.current) throw new Error('Please wait for the current store action to finish.');
-    lock.current = true;
+    const operation = Promise.resolve().then(work);
+    lock.current = operation;
     setBusy(true);
     try {
-      return await work();
+      return await operation;
     } finally {
-      lock.current = false;
+      lock.current = null;
       setBusy(false);
     }
   }, []);
@@ -113,11 +114,17 @@ export function StoreProvider({ children }) {
     });
   }
 
-  const refreshCart = useCallback(() => exclusive(async () => {
-    const current = await api('/cart');
-    setCart(current);
-    return current;
-  }), [exclusive]);
+  const refreshCart = useCallback(async () => {
+    while (lock.current) {
+      // The action that owns the lock reports its own failure.
+      await lock.current.catch(() => {});
+    }
+    return exclusive(async () => {
+      const current = await api('/cart');
+      setCart(current);
+      return current;
+    });
+  }, [exclusive]);
 
   return <StoreContext.Provider value={{
     user, cart, loading, error, initialize, notice, setNotice, busy, signIn, signOut, changeLine, placeOrder, refreshCart

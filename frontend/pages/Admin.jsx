@@ -36,10 +36,50 @@ function InventoryEditor({ product, reload }) {
   </form>;
 }
 
+function InventoryCsv({ reload }) {
+  const action = useAction();
+  const { setNotice } = useStore();
+
+  function download() {
+    action.run(async () => {
+      const { csv } = await api('/admin/inventory/export');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'inventory.csv';
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+  }
+
+  function submit(event) {
+    const form = event.currentTarget;
+    const { inventory } = values(event);
+    action.run(async () => {
+      if (!inventory.size || inventory.size > 32 * 1024) throw new Error('Choose an inventory CSV under 32 KB.');
+      const { updated } = await api('/admin/inventory/import', { csv: await inventory.text() });
+      form.reset();
+      reload();
+      setNotice(updated ? `Updated ${updated} ${updated === 1 ? 'variant' : 'variants'}.` : 'Inventory was already up to date.');
+    });
+  }
+
+  return <details>
+    <summary>Import or export CSV</summary>
+    <p>Export the inventory, edit only the stock column, and upload the file to apply the changes.</p>
+    <button type="button" className="secondary" disabled={action.pending} onClick={download}>Export inventory CSV</button>
+    <form className="stack" onSubmit={submit}>
+      <label>Inventory CSV<input type="file" name="inventory" accept=".csv,text/csv" required /></label>
+      <button disabled={action.pending}>Import inventory CSV</button>
+    </form>
+  </details>;
+}
+
 function Inventory() {
   const resource = useResource(loadProducts);
   const [id, setId] = useState('');
   return <section className="panel"><h2>Inventory</h2>
+    <InventoryCsv reload={resource.reload} />
     <Resource resource={resource}>{products => {
       const product = products.find(product => product.id === id) ?? products[0];
       if (!product) return <p>No products available.</p>;

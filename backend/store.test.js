@@ -35,6 +35,17 @@ test('buyer, inventory, fulfillment and after-sales share a consistent store',as
   await admin('/signup',profile('admin'));
   await a('/admin/insights',undefined,403);
   await store.transaction(q=>q("UPDATE users SET role='admin' WHERE email=$1",['admin@store.test']));
+  await a('/admin/inventory/export',undefined,403);
+  const csv = (...rows) => ({csv: ['sku,previous_stock,stock', ...rows].join('\n')});
+  const exported = await admin('/admin/inventory/export');
+  assert.ok(exported.csv.includes(sku+',12,12'));
+  await a('/admin/inventory/import',csv(sku+',12,8'),403);
+  await admin('/admin/inventory/import',csv(sku+',12,8',sku+',12,7'),400);
+  await admin('/admin/inventory/import',csv('unknown-sku,12,12'),400);
+  const [firstSku, secondSku] = [sku, shirt.variants[0].sku].sort();
+  await admin('/admin/inventory/import',csv(firstSku+',12,8',secondSku+',11,8'),409);
+  assert.deepEqual(await admin('/admin/inventory/export'), exported);
+  assert.deepEqual(await admin('/admin/inventory/import',{csv:'\uFEFF'+exported.csv}),{updated:0});
   await a('/products/'+p.id+'/reviews',{stars:5,body:'Great'},403);
   await a('/wishlist',{product:p.id,saved:true});assert.deepEqual(await a('/wishlist'),[p.id]);
   const guest={id:'guest-revision',items:[{sku,quantity:2,delivery:'1'}]};

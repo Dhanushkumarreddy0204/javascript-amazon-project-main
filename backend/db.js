@@ -26,8 +26,16 @@ function classify(p) {
   return /basketball|sports/.test(words) ? 'Sports' : 'Home';
 }
 
-export async function openStore({ url = process.env.DATABASE_URL, file = process.env.STORE_FILE || '.store/shop.sqlite', maxConnections } = {}) {
+export async function openStore({
+  url = process.env.DATABASE_URL,
+  file = process.env.STORE_FILE || '.store/shop.sqlite',
+  maxConnections,
+  schema: schemaName = process.env.STORE_SCHEMA
+} = {}) {
   let transaction, close;
+  if (schemaName && !/^[a-z_][a-z0-9_]{0,62}$/.test(schemaName)) {
+    throw new Error('STORE_SCHEMA must be a lowercase PostgreSQL schema name.');
+  }
   if (url) {
     const { Pool } = await import('pg');
     const pool = new Pool({
@@ -44,6 +52,7 @@ export async function openStore({ url = process.env.DATABASE_URL, file = process
       const client = await pool.connect();
       try {
         await client.query('BEGIN');
+        if (schemaName) await client.query(`SET LOCAL search_path TO "${schemaName}"`);
         const result = await work(async (sql, args = []) => (await client.query(sql, args)).rows);
         await client.query('COMMIT');
         return result;
@@ -78,7 +87,10 @@ export async function openStore({ url = process.env.DATABASE_URL, file = process
   }
 
   await transaction(async q => {
-    if (url) await q('SELECT pg_advisory_xact_lock(793421)');
+    if (url) {
+      await q('SELECT pg_advisory_xact_lock(793421)');
+      if (schemaName) await q(`CREATE SCHEMA IF NOT EXISTS "${schemaName}"`);
+    }
     for (const statement of schema) await q(statement);
     for (const p of catalog) {
       const category = classify(p);

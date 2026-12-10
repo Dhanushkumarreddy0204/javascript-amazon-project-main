@@ -1,0 +1,53 @@
+name: Store checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      deployment_url:
+        description: Public storefront URL to check after deployment
+        type: string
+        required: false
+  deployment_status:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: Store browser and API tests
+    if: github.event_name != 'deployment_status'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - run: npx --no-install playwright-core install --with-deps chromium
+      - run: npm test
+      - run: npm run test:browser
+
+  deployed:
+    name: Deployed storefront smoke test
+    if: >-
+      (github.event_name == 'deployment_status' &&
+      github.event.deployment_status.state == 'success' &&
+      github.event.deployment_status.environment_url != '') ||
+      (github.event_name == 'workflow_dispatch' && inputs.deployment_url != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/check-deployment.js
+        env:
+          STOREFRONT_URL: ${{ inputs.deployment_url || github.event.deployment_status.environment_url }}

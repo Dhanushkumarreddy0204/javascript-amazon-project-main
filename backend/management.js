@@ -1,10 +1,12 @@
 import { issue, integer, string } from './catalog.js';
+import { registerInventoryCsvRoutes } from './inventory-csv.js';
 
 function receipt(row) {
   return { ...JSON.parse(row.receipt), id:row.id, status:row.status, placedAt:row.placed };
 }
 
 export function registerAdminRoutes(route) {
+  registerInventoryCsvRoutes(route);
   route('get','/orders','buyer',async({q,user})=>(await q('SELECT * FROM orders WHERE uid=$1 ORDER BY placed DESC',[user.id])).map(receipt));
   route('get','/orders/:id','buyer',async({q,user,req})=>{
     const [row]=await q('SELECT * FROM orders WHERE id=$1 AND uid=$2',[req.params.id,user.id]);

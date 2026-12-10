@@ -70,7 +70,7 @@ function CatalogResults({ products }) {
       </select></label>
       <button type="reset" className="secondary">Reset</button>
     </form>
-    <p className="muted" role="status">{filtered.length ? filtered.length + ' products' :
+    <p className="muted" role="status">{filtered.length ? `${filtered.length} ${filtered.length === 1 ? 'product' : 'products'}` :
       'No matching products. Try another search or clear your filters.'}</p>
     <div className="cards">{filtered.map(product => <ProductCard key={product.id} product={product} />)}</div>
   </>;
