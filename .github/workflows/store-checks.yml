@@ -21,7 +21,8 @@ jobs:
   browser:
     name: Store browser and API tests
     if: github.event_name != 'deployment_status'
-    runs-on: ubuntu-latest
+    # Playwright 1.57 supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
